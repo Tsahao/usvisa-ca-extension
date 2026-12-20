@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { EngineState } from '../../src/engine/workflow';
 
-for (const { signedIn, title } of [
+for (const { signedIn, title, cold = false } of [
+  { signedIn: false, cold: true, title: 'packaged cold Start survives an uncommitted root GET past the first auth alarm' },
   { signedIn: true, title: 'packaged dashboard-first Start reuses a valid session from a flow tab with zero logins' },
   { signedIn: false, title: 'packaged dashboard-first Start falls back to sign-in from a signed-out landing with one submission' },
 ]) {
@@ -28,6 +29,8 @@ test(title, async () => {
         await route.fulfill({ contentType: 'text/html', body: '<form id="sign_in_form" method="post" action="/en-ca/niv/users/sign_in"><input id="user_email" type="email" name="user[email]"><input id="user_password" type="password" name="user[password]"><input id="policy_confirmed" type="checkbox"><input type="submit" name="commit" value="Sign In"></form><div class="captcha_container"><img alt="Captcha logo"></div><script>document.querySelector("form").onsubmit = event => { event.preventDefault(); fetch("/en-ca/niv/users/sign_in", { method: "POST", body: new FormData(event.currentTarget) }).then(() => { location.href = "/en-ca/niv/groups"; }); };</script>' });
       } else if (url.pathname === '/en-ca/niv' || url.pathname === '/en-ca/niv/') {
         rootReads++;
+        // Keep Chrome's initial tab uncommitted across the 2s auth check.
+        if (cold) await new Promise(resolve => setTimeout(resolve, 4000));
         if (signedIn) {
           // Valid profile session: the site root redirects to the dashboard.
           // Synthetic client redirect keeps the navigation intercepted under
@@ -48,15 +51,17 @@ test(title, async () => {
       } else await route.abort();
     });
     const panel = await context.newPage(); await panel.goto(`chrome-extension://${extensionId}/panel.html`);
-    const flow = await context.newPage();
-    await flow.goto('https://ais.usvisa-info.com/en-ca/niv/schedule/11111111/appointment');
+    const existing = cold ? null : await context.newPage();
+    await existing?.goto('https://ais.usvisa-info.com/en-ca/niv/schedule/11111111/appointment');
     const unrelated = await context.newPage(); await unrelated.goto('about:blank');
     const unrelatedUrl = unrelated.url();
+    const created = cold ? context.waitForEvent('page') : null;
     await panel.evaluate(async () => {
       await chrome.storage.local.set({ uiPreferencesV1: { email: 'fixture@example.invalid', password: 'synthetic-password', consulate: 'Vancouver', earliest: '2026-11-01', latest: '2026-12-31', onlyEarlier: true, testMode: true, interval: 60, paidIvr: '22222222', unpaidIvr: '' } });
       const result = await chrome.runtime.sendMessage({ type: 'PANEL_START', mode: 'booking' });
       if (!result.ok) throw new Error(result.error);
     });
+    const flow = existing ?? await created!;
     const read = () => panel.evaluate(async () => (await chrome.storage.local.get('engineStateV1')).engineStateV1 as EngineState);
     if (!signedIn) {
       // Signed-out landing advances promptly to the login page without a
@@ -68,7 +73,7 @@ test(title, async () => {
     const state = await read();
     expect(state).toMatchObject({ status: 'running', loginFailed: false, authenticationError: null, authentication: null,
       group: { scheduleId: '11111111', currentDate: null, applicantIds: ['77777777'] } });
-    // Dashboard-first proof: the reused flow tab went through the site root,
+    // Dashboard-first proof: the working tab went through the site root,
     // and a valid session bound with zero login POSTs while a signed-out run
     // submitted exactly once.
     expect(rootReads).toBeGreaterThanOrEqual(1);

@@ -1637,6 +1637,33 @@ describe('durable automatic authentication', () => {
     expect(state).toMatchObject({ status: 'running', authentication: { tabId: 7, purpose: 'start' } });
     expect(h.actions).toEqual([]);
   });
+  it.each([
+    { url: '', suffix: '/' }, { url: undefined, suffix: '/' },
+    { url: '', suffix: '' }, { url: undefined, suffix: '' }, { url: 'about:blank', suffix: '' },
+  ])('waits for an uncommitted $url with the root pending at /niv$suffix, then resumes', async ({ url, suffix }) => {
+    const h = harness();
+    let state = validateEngineState(await runAuthentication(h.deps, beginAuthentication(seed(), 'start', NOW)));
+    const committed = h.deps.getTab;
+    h.deps.getTab = async () => ({ id: 7, url, pendingUrl: 'https://ais.usvisa-info.com/en-ca/niv' + suffix, status: 'loading' });
+    h.tick(2);
+    state = validateEngineState(await runAuthentication(h.deps, state));
+    expect(state).toMatchObject({ status: 'running', consecutiveFailures: 0, authentication: { phase: 'prepare' } });
+    expect(h.deps.inject).not.toHaveBeenCalled();
+    expect(h.deps.navigateTab).not.toHaveBeenCalled();
+    h.deps.getTab = committed;
+    h.tick(2);
+    await runAuthentication(h.deps, state);
+    expect(h.actions).toEqual(['prepare']);
+  });
+  it.each(['https://example.org/', 'https://ais.usvisa-info.com/en-ca/niv/?unexpected=1'])(
+    'rejects an uncommitted tab navigating to %s', async pendingUrl => {
+      const h = harness();
+      const state = await runAuthentication(h.deps, beginAuthentication(seed(), 'start', NOW));
+      h.deps.getTab = async () => ({ id: 7, url: '', pendingUrl, status: 'loading' });
+      h.tick(2);
+      expect(await runAuthentication(h.deps, state)).toMatchObject({ status: 'stopped', authenticationFailureReason: 'untrusted-navigation' });
+      expect(h.deps.inject).not.toHaveBeenCalled();
+    });
   it('recovers a stalled blank Start tab already navigating to the site root', async () => {
     const h = harness();
     let state = await runAuthentication(h.deps, beginAuthentication(seed(), 'start', NOW));

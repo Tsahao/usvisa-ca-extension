@@ -79,6 +79,27 @@ describe('availability payloads', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it.each([30_740, 61_000])('bounds slow days reads without aborting a valid response (%d ms)', async delay => {
+    vi.useFakeTimers();
+    const path = '/en-ca/niv/schedule/12345/appointment';
+    vi.stubGlobal('location', { href: 'https://ais.usvisa-info.com' + path });
+    const body = [{ date: '2026-11-19', business_day: true }];
+    const fetch = vi.fn((_url, init: RequestInit) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve({ status: 200, json: async () => body }), delay);
+      init.signal!.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); });
+    }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const pending = fetchDaysJson(path, 95);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fetch.mock.calls[0][1].signal!.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await pending).toEqual(delay === 30_740 ? { status: 200, body } : { status: 0, body: null });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+  });
+
   it('aborts a stalled times read after its bounded deadline', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('location', { href: 'https://ais.usvisa-info.com/en-ca/niv/schedule/12345/appointment?applicants[]=77777777' });

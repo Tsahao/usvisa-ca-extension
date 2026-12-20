@@ -74,7 +74,7 @@ describe('serialized paid adapters', () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(calendar.calls).toBe(0);
   });
-  it.each([250, 3200])('waits for actual facility completion (%sms), without assuming the new select value is ready', async delay => {
+  it.each([250, 3200, 30_740])('waits for actual facility completion (%sms), without assuming the new select value is ready', async delay => {
     vi.useFakeTimers(); form();
     const calendar = installPortalCalendar({ facilityDelay: delay });
     document.querySelector('#appointments_consulate_appointment_date')!.setAttribute('data-usvisa-calendar-slot', '94|2026-11-19');
@@ -152,7 +152,7 @@ describe('serialized paid adapters', () => {
     if (issue === 'replaced-field') document.querySelector('#appointments_consulate_appointment_date')!.outerHTML = '<input id="appointments_consulate_appointment_date">';
     if (issue === 'disabled-field') document.querySelector<HTMLInputElement>('#appointments_consulate_appointment_date')!.disabled = true;
     if (issue === 'changed-facility') document.querySelector<HTMLSelectElement>('#appointments_consulate_appointment_facility_id')!.value = '94';
-    await vi.advanceTimersByTimeAsync(issue === 'timeout' ? 15_000 : 500);
+    await vi.advanceTimersByTimeAsync(issue === 'timeout' ? 60_000 : 500);
     expect((await pending).ok).toBe(false);
     expect(calendar.listenerCount).toBe(0);
     expect(calendar.calls).toBe(0);

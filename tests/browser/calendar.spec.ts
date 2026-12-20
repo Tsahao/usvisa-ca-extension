@@ -6,9 +6,9 @@ import { bindGroup, emptyEngineState, startRun, type EngineState } from '../../s
 import { policyKey } from '../../src/engine/lifecycle';
 import { installPortalCalendar } from '../fixtures/portal-calendar';
 
-for (const extraFreshTime of [false, true]) {
-test(`packaged worker chooses a native-loaded time with ${extraFreshTime ? 'different' : 'matching'} fresh availability`, async () => {
-  test.setTimeout(40_000);
+for (const { extraFreshTime, slowDays = false } of [{ extraFreshTime: false }, { extraFreshTime: true }, { extraFreshTime: false, slowDays: true }]) {
+test(slowDays ? 'packaged worker survives slow days polling and consulate selection' : `packaged worker chooses a native-loaded time with ${extraFreshTime ? 'different' : 'matching'} fresh availability`, async () => {
+  test.setTimeout(slowDays ? 100_000 : 40_000);
   const profile = await mkdtemp(path.join(tmpdir(), 'usvisa-calendar-fixture-'));
   const extensionPath = path.resolve('dist-test');
   const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true,
@@ -17,6 +17,7 @@ test(`packaged worker chooses a native-loaded time with ${extraFreshTime ? 'diff
   const dashboardPath = '/en-ca/niv/groups/55555555';
   let bookingPosts = 0;
   let timesReads = 0;
+  let daysReads = 0;
   try {
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     const extensionId = new URL(worker.url()).host;
@@ -25,6 +26,10 @@ test(`packaged worker chooses a native-loaded time with ${extraFreshTime ? 'diff
       if (request.method() === 'POST') { bookingPosts++; await route.abort(); return; }
       if (url.pathname === dashboardPath) {
         await route.fulfill({ contentType: 'text/html', body: `<section><strong>22222222</strong><p class="consular-appt">January 1, 2027<a href="${base}/appointment">Appointment</a></p><table><tbody>${['77777777', '88888888'].map(id => `<tr><td><a href="${base}/applicants/${id}">Details</a></td></tr>`).join('')}</tbody></table></section>` });
+      } else if (slowDays && url.pathname === '/en-ca/niv/schedule/11111111/appointment/days/95.json') {
+        daysReads++;
+        await new Promise(resolve => setTimeout(resolve, 30_740));
+        await route.fulfill({ json: [{ date: '2026-11-19', business_day: true }] });
       } else if (url.pathname === '/en-ca/niv/schedule/11111111/appointment/times/95.json') {
         timesReads++;
         await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ available_times: extraFreshTime ? ['08:45', '10:45'] : ['10:45'], business_times: ['08:45', '10:45'] }) });
@@ -41,9 +46,19 @@ test(`packaged worker chooses a native-loaded time with ${extraFreshTime ? 'diff
     await panel.goto(`chrome-extension://${extensionId}/panel.html`);
     const host = await context.newPage();
     await host.goto(`${base}/appointment?applicants[]=77777777&applicants[]=88888888`);
-    await host.evaluate(installPortalCalendar, { times: ['10:45'], delay: 4_000 });
+    await host.evaluate(installPortalCalendar, { times: ['10:45'], delay: 4_000, facilityDelay: slowDays ? 30_740 : 0 });
     await host.selectOption('#appointments_consulate_appointment_time', '10:45');
     await expect(host.locator('#non-consulate-business-time-message')).toBeVisible();
+    if (slowDays) await host.evaluate(() => {
+      const facility = document.querySelector<HTMLSelectElement>('#appointments_consulate_appointment_facility_id')!;
+      const date = document.querySelector<HTMLInputElement>('#appointments_consulate_appointment_date')!;
+      const time = document.querySelector<HTMLSelectElement>('#appointments_consulate_appointment_time')!;
+      facility.prepend(new Option('', ''));
+      facility.value = '';
+      date.value = ''; time.value = '';
+      date.hidden = time.hidden = true;
+      facility.addEventListener('change', () => { date.hidden = time.hidden = false; });
+    });
     const tabId = await panel.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url)!.id!, host.url());
     // Candidate preparation belongs to Auto Book ON. The intentionally
     // malformed final gate keeps this calendar-only fixture from submitting.
@@ -58,7 +73,7 @@ test(`packaged worker chooses a native-loaded time with ${extraFreshTime ? 'diff
     const args = { owner: 'browser-owner-01', runId: 'browser-run-0001', now };
     const state: EngineState = { ...bindGroup(startRun(emptyEngineState(now), { ...args, mode: 'booking' }), { ...args,
       binding: { scheduleId: '11111111', ivr: '22222222', kind: 'paid', currentDate: '2027-01-01', dashboardPath, applicantIds: ['77777777', '88888888'] } }),
-      stage: 'form', lastCandidate: { date: '2026-11-19', consulate: 'Vancouver' }, policyKey: policyKey(prefs), nextPollAt: now,
+      stage: slowDays ? null : 'form', lastCandidate: slowDays ? null : { date: '2026-11-19', consulate: 'Vancouver' }, policyKey: policyKey(prefs), nextPollAt: now,
       executor: { tabId, applicantIds: ['77777777', '88888888'], targetTime: null, skippedDates: [], actionPending: false } };
     await panel.evaluate(async state => {
       await chrome.storage.local.set({ engineStateV1: state });
@@ -68,10 +83,11 @@ test(`packaged worker chooses a native-loaded time with ${extraFreshTime ? 'diff
     await expect.poll(async () => {
       const current = await read();
       return { status: current.status, stage: current.stage, pending: current.executor?.actionPending };
-    }).toEqual({ status: 'running', stage: 'form', pending: true });
+    }, { timeout: slowDays ? 45_000 : 5000 }).toEqual({ status: 'running', stage: 'form', pending: true });
     expect(timesReads).toBe(0);
     await expect(host.locator('#appointments_consulate_appointment_date')).not.toHaveAttribute('data-usvisa-calendar-slot');
-    await expect.poll(async () => (await read()).status, { timeout: 15_000 }).toBe('verifying');
+    await expect.poll(async () => (await read()).status, { timeout: slowDays ? 50_000 : 15_000 }).toBe('verifying');
+    expect(daysReads).toBe(slowDays ? 1 : 0);
     expect(await read()).toMatchObject({ intent: { phase: 'prepared', testMode: false }, stage: 'done', executor: { actionPending: true, targetTime: '10:45' } });
     await expect(host.locator('#appointments_consulate_appointment_date')).toHaveAttribute('data-usvisa-calendar-slot', '95|2026-11-19');
     await expect(host.locator('#appointments_consulate_appointment_time')).toHaveValue('10:45');

@@ -250,7 +250,8 @@ export async function performPaidAction(request: PaidAction): Promise<ActResult>
         if (!days.some(day => day.date === request.date && day.business_day)) return finish(refuse('facility-date-unavailable'));
         return finish({ ok: true });
       };
-      const timer = setTimeout(() => finish(refuse('facility-load-timeout')), 15_000);
+      // Match fetchDaysJson: the portal repeats the same slow days GET on change.
+      const timer = setTimeout(() => finish(refuse('facility-load-timeout')), 60_000);
       try {
         events.on('ajaxSend.usvisaFacility', sent);
         events.on('ajaxComplete.usvisaFacility', completed);

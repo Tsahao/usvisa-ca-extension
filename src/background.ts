@@ -725,8 +725,9 @@ async function startEntryTab(): Promise<number | null> {
   if (entries.length === 1) return entries[0].id!;
   const sites = tabs.filter(tab => tab.id !== undefined && isSiteTab(tab));
   if (sites.length === 1) return sites[0].id!;
-  const activeUrl = typeof active?.url === 'string' ? active.url : '';
-  if (active?.id !== undefined && (activeUrl === '' || activeUrl === 'about:blank' || activeUrl.startsWith('chrome://newtab'))) return active.id;
+  // Leave Chrome's New Tab (and unrelated blank tabs) alone. Their
+  // committed chrome:// URL is not an AIS navigation source while the
+  // first GET is pending. Let authentication create its own tab instead.
   return null;
 }
 

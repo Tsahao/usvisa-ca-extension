@@ -320,7 +320,6 @@ export async function runAuthentication(deps: ExecDeps, initial: EngineState): P
   // a GET, so an interrupted POST is never replayed. Start's initial entry
   // is the site root (dashboard-first); recovery still falls back here.
   const fixedTarget = 'https://ais.usvisa-info.com/en-ca/niv/users/sign_in';
-  const startRoot = 'https://ais.usvisa-info.com/en-ca/niv/';
   const cleanUrl = (value: string | undefined): URL | null => {
     try {
       const parsed = new URL(value ?? '');
@@ -346,8 +345,13 @@ export async function runAuthentication(deps: ExecDeps, initial: EngineState): P
   // broadly allowed.
   const stalledUrlsTrusted = (liveUrl: string | undefined, pendingUrl: string | undefined): boolean => {
     const pending = pendingUrl ?? '';
+    // Before Chrome commits the first document, tabs.get can expose an
+    // empty URL instead of about:blank. Both /niv and /niv/ are clean roots
+    // in our tracked tab. No injection is allowed until navigation commits.
+    if (!liveUrl) return auth.purpose === 'start' && auth.phase === 'prepare' &&
+      !auth.submittedInCycle && !auth.maintenanceRecovery && routeClass(state, pending) === 'root';
     if (liveUrl === 'about:blank') return pending === fixedTarget ||
-      (auth.purpose === 'start' && pending === startRoot);
+      (auth.purpose === 'start' && routeClass(state, pending) === 'root');
     if (auth.maintenanceRecovery) return maintenanceUrl(state, liveUrl) && (!pending || maintenanceUrl(state, pending));
     const live = cleanUrl(liveUrl);
     if (!live || !supportedStalledPath(live.pathname)) return false;
@@ -401,7 +405,7 @@ export async function runAuthentication(deps: ExecDeps, initial: EngineState): P
   const enRouteStartPending = (live: { url?: string; pendingUrl?: string }): boolean => {
     if (auth.purpose !== 'start') return false;
     const pending = live.pendingUrl ?? '';
-    const isRoot = pending === startRoot;
+    const isRoot = routeClass(state, pending) === 'root';
     let isDashboard = false;
     if (!isRoot) {
       if (pending === '' || pending === 'about:blank') return false;

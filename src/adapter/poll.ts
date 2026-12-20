@@ -19,7 +19,9 @@ export async function fetchDaysJson(schedulePath: string, center: number): Promi
   };
   if (!trusted()) return { status: 0, body: null };
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
+  // AIS can spend over 30 seconds preparing a successful days response.
+  // Keep this deadline aligned with the native facility change in performPaidAction.
+  const timer = setTimeout(() => controller.abort(), 60_000);
   try {
     const response = await fetch(`${schedulePath}/days/${center}.json?appointments[expedite]=false`, {
       headers: { 'x-requested-with': 'XMLHttpRequest' }, credentials: 'same-origin',
