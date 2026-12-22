@@ -69,6 +69,7 @@ function Workflow({ preferences, run, change, configure, openCoffee, data, failu
   const successMessage = { title: 'Appointment booked', detail: formatDate(simulated ? candidate : data?.confirmedDate ?? null), footer: 'Start again to look for an earlier date' };
   const message = title ? { title, detail: 'Check configurations', footer: 'Tap to retry' } : run.status === 'success' ? successMessage : null;
   const retrying = title !== null && !active;
+  const retry = active && !special ? data?.retry : undefined;
   return <div className={styles.workflow}>
     <div className={`${styles.workflowContent}${run.mode === 'booking' ? ` ${styles.bookingContent}` : ''}`} onScroll={trackScroll}>
     {special && message ? <div className={`${styles.result} ${!title && run.status === 'success' ? styles.success : styles.failure}`} role="status">
@@ -89,6 +90,10 @@ function Workflow({ preferences, run, change, configure, openCoffee, data, failu
     <button className={`${styles.runButton} ${active || title ? styles.red : styles.green}`} aria-label={`${active ? 'Stop' : run.status === 'idle' && !retrying ? 'Start' : 'Retry'}${simulated ? ' preview' : ''}`} onClick={() => void change(active ? 'idle' : 'running')}>
       {active ? <Square size={22} fill="currentColor" strokeWidth={0} /> : run.status === 'idle' && !retrying ? <Play size={24} fill="currentColor" strokeWidth={0} /> : <RotateCw size={28} />}
     </button>
+    {retry && <p className={styles.retryStatus} role="status">
+      {retry.coolingDown ? 'Checks paused until ' : 'Next retry at '}
+      <time dateTime={retry.at}>{new Date(retry.at).toLocaleTimeString()}</time>
+    </p>}
     {(message || run.mode === 'booking') && <p className={`${styles.workflowFooter}${title ? ` ${styles.failureFooter}` : ''}`}>{message?.footer ?? (currentDate && (hasData || !simulated) ? `Current appointment   ${formatDate(currentDate)}` : 'No current appointment')}</p>}
   </div>;
 }

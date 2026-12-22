@@ -58,35 +58,32 @@ export function applyPollResult(
   const at = epochOf(args.now);
   if (state.status !== 'running' && !((args.outcome === 'maintenance' || args.outcome === 'retryable') && state.status === 'verifying' && state.authentication)) return state;
   if (args.outcome === 'denied') {
-    return { ...state, status: 'stopped', nextPollAt: null, updatedAt: args.now };
+    return { ...state, status: 'stopped', consecutiveEmptyPolls: 0, nextPollAt: null, updatedAt: args.now };
   }
   if (args.outcome === 'healthy' || args.outcome === 'not-modified' || (args.outcome === 'empty' && state.mode === 'alerts')) {
     return {
       ...state,
       consecutiveFailures: refundFailures(),
+      consecutiveEmptyPolls: 0,
       cooldownUntil: null,
       nextPollAt: atEpoch(at, pollDelaySeconds(args.random, state.pollIntervalS)),
       updatedAt: args.now,
     };
   }
-  // Completion of a cooldown starts a fresh consecutive-failure budget.
+  // Empty polls and failed reads break each other's streaks. An expired
+  // cooldown resets both budgets before the next result is counted.
   const cooled = state.cooldownUntil !== null && epochOf(state.cooldownUntil) <= at;
-  const failures = countFailure(cooled ? 0 : state.consecutiveFailures);
-  const threshold = args.outcome === 'empty' ? PAID_EMPTY_COOLDOWN_AFTER : SETUP_FAILURE_COOLDOWN_AFTER;
-  if (shouldCooldown(failures, threshold)) {
-    return {
-      ...state,
-      consecutiveFailures: failures,
-      cooldownUntil: new Date(cooldownUntilSeconds(Math.floor(at / 1000)) * 1000).toISOString(),
-      nextPollAt: null,
-      updatedAt: args.now,
-    };
-  }
+  const empty = args.outcome === 'empty';
+  const consecutiveEmptyPolls = empty ? countFailure(cooled ? 0 : state.consecutiveEmptyPolls) : 0;
+  const consecutiveFailures = empty ? 0 : countFailure(cooled ? 0 : state.consecutiveFailures);
+  const shouldPause = shouldCooldown(consecutiveEmptyPolls, PAID_EMPTY_COOLDOWN_AFTER) ||
+    shouldCooldown(consecutiveFailures, SETUP_FAILURE_COOLDOWN_AFTER);
   return {
     ...state,
-    consecutiveFailures: failures,
-    cooldownUntil: null,
-    nextPollAt: atEpoch(at, pollDelaySeconds(args.random, state.pollIntervalS)),
+    consecutiveFailures,
+    consecutiveEmptyPolls,
+    cooldownUntil: shouldPause ? new Date(cooldownUntilSeconds(Math.floor(at / 1000)) * 1000).toISOString() : null,
+    nextPollAt: shouldPause ? null : atEpoch(at, pollDelaySeconds(args.random, state.pollIntervalS)),
     updatedAt: args.now,
   };
 }

@@ -1194,7 +1194,8 @@ describe('read-only probe boundaries', () => {
         owner: 'owner-token-01', runId: 'run-id-0001', now,
         binding: { scheduleId: '11111111', ivr: '22222222', kind: mode === 'booking' ? 'paid' : 'unpaid', currentDate: null },
       }),
-      consecutiveFailures: mode === 'booking' ? 3 : 9,
+      consecutiveFailures: mode === 'alerts' ? 9 : 0,
+      consecutiveEmptyPolls: mode === 'booking' ? 3 : 0,
     };
     stored.uiPreferencesV1 = { consulate: 'Vancouver', earliest: '2026-11-01', latest: '2026-12-31', onlyEarlier: false, testMode: true };
     chromeMock.tabs.query.mockResolvedValue([{
@@ -1224,7 +1225,11 @@ describe('read-only probe boundaries', () => {
     message({ type: 'PROBE_STATUS' }, { id: 'synthetic-extension', url: 'chrome-extension://synthetic-extension/probe.html' }, status);
     await vi.waitFor(() => expect(status).toHaveBeenCalled());
     expect(chromeMock.scripting.executeScript.mock.calls.filter((call: any) => call[0].func.name !== 'readSiteMaintenance')).toHaveLength(mode === 'booking' ? 4 : 2);
-    expect(stored.engineStateV1).toMatchObject({ consecutiveFailures: 1, cooldownUntil: null, nextPollAt: expect.any(String) });
+    expect(stored.engineStateV1).toMatchObject({
+      consecutiveFailures: mode === 'alerts' ? 1 : 0,
+      consecutiveEmptyPolls: mode === 'booking' ? 1 : 0,
+      cooldownUntil: null, nextPollAt: expect.any(String),
+    });
     expect(chromeMock.notifications.create).not.toHaveBeenCalled();
   });
 
@@ -1893,7 +1898,7 @@ describe('read-only probe boundaries', () => {
 
   describe('booking poll cycle across consulates', () => {
     type DaysReply = { status: number; body?: unknown } | Error;
-    async function runCycle(replies: Record<number, DaysReply>, prefs: Record<string, unknown> = {}) {
+    async function runCycle(replies: Record<number, DaysReply>, budget: { consecutiveFailures?: number; consecutiveEmptyPolls?: number } = {}) {
       const { bindGroup, emptyEngineState, startRun } = await import('../src/engine/workflow');
       const now = new Date().toISOString();
       stored.engineStateV1 = bindGroup(startRun(emptyEngineState(now), { mode: 'booking', owner: 'owner-token-01', runId: 'run-id-0001', now }), {
@@ -1901,8 +1906,9 @@ describe('read-only probe boundaries', () => {
         binding: { scheduleId: '11111111', ivr: '22222222', kind: 'paid', currentDate: null },
       });
       preparePaidPoll();
+      stored.engineStateV1 = { ...(stored.engineStateV1 as Record<string, unknown>), ...budget };
       stored.uiPreferencesV1 = { consulates: ['Halifax', 'Toronto'], earliest: '2026-11-01', latest: '2026-12-31',
-        onlyEarlier: false, testMode: true, ...prefs };
+        onlyEarlier: false, testMode: true };
       chromeMock.tabs.query.mockResolvedValue([{ id: 9, url: 'https://ais.usvisa-info.com/en-ca/niv/schedule/11111111/appointment' }]);
       chromeMock.scripting.executeScript.mockImplementation(async (input: { func: { name: string }; args?: unknown[] }) => {
         const name = input.func?.name ?? '';
@@ -1996,9 +2002,31 @@ describe('read-only probe boundaries', () => {
 
     it('treats a cycle as empty only when no consulate has dates', async () => {
       const { engine } = await runCycle({ 90: { status: 200, body: [] }, 94: { status: 200, body: [] } });
-      expect(engine.consecutiveFailures).toBe(1); // poll-empty counts toward PAID_EMPTY_COOLDOWN_AFTER
+      expect(engine).toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: 1 });
       expect(engine.lastCandidate).toBeNull();
       expect(stored.engineObservationV1).toMatchObject({ dates: [], byConsulate: [{ consulate: 'Halifax', dates: [] }, { consulate: 'Toronto', dates: [] }] });
+    });
+
+    it.each([
+      ['busy with an empty reply', { status: 502 }, { status: 200, body: [] }],
+      ['busy with an unchanged reply', { status: 502 }, { status: 304 }],
+      ['malformed with an empty reply', { status: 200, body: { unavailable: true } }, { status: 200, body: [] }],
+    ] as const)('retries at the normal cadence after three failures when a consulate is %s', async (_case, halifax, toronto) => {
+      const { engine } = await runCycle({ 90: halifax, 94: toronto }, { consecutiveFailures: 3 });
+      expect(engine).toMatchObject({ consecutiveFailures: 4, consecutiveEmptyPolls: 0, cooldownUntil: null });
+      expect(Date.parse(engine.nextPollAt) - Date.parse(engine.updatedAt)).toBeGreaterThanOrEqual(60_000);
+      expect(stored.engineObservationV1).toBeUndefined();
+    });
+
+    it('breaks the empty streak when an unchanged reply accompanies an empty list', async () => {
+      const { engine } = await runCycle({ 90: { status: 304 }, 94: { status: 200, body: [] } }, { consecutiveEmptyPolls: 3 });
+      expect(engine).toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: 0, cooldownUntil: null });
+    });
+
+    it('enters cooldown on the fourth fully empty check', async () => {
+      const { engine } = await runCycle({ 90: { status: 200, body: [] }, 94: { status: 200, body: [] } }, { consecutiveEmptyPolls: 3 });
+      expect(engine).toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: 4, nextPollAt: null });
+      expect(Date.parse(engine.cooldownUntil) - Date.parse(engine.updatedAt)).toBeGreaterThanOrEqual(1_799_000);
     });
 
     it('is healthy, not empty, when dates exist but none is eligible', async () => {

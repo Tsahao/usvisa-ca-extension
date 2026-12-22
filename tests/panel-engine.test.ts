@@ -82,11 +82,17 @@ describe('stopped failure classification', () => {
     expect(manual.failureKind).toBeUndefined();
     expect(manual.reviewMessage).toBe('Sign in manually on the official website, then press Start.');
   });
-  it('keeps quiet maintenance retries running with no failure', () => {
+  it('exposes active retry and cooldown deadlines without marking the run as failed', () => {
+    const nextPollAt = '2026-10-12T00:01:00.000Z';
+    const cooldownUntil = '2026-10-12T00:30:00.000Z';
     const retrying = { ...state, authentication: { tabId: 7, phase: 'retry' as const, pending: false, purpose: 'start' as const, startedAt: NOW },
-      consecutiveFailures: 3, cooldownUntil: null };
-    expect(panelSnapshot(retrying, null, null)).toMatchObject({ status: 'running', reviewRequired: false });
+      consecutiveFailures: 3, nextPollAt };
+    expect(panelSnapshot(retrying, null, null)).toMatchObject({ status: 'running', reviewRequired: false, retry: { at: nextPollAt, coolingDown: false } });
     expect(panelSnapshot(retrying, null, null).failureKind).toBeUndefined();
+    expect(panelSnapshot({ ...retrying, cooldownUntil }, null, null).retry).toEqual({ at: cooldownUntil, coolingDown: true });
+    expect(panelSnapshot({ ...state, cooldownUntil }, null, null).retry).toEqual({ at: cooldownUntil, coolingDown: true });
+    expect(panelSnapshot({ ...state, nextPollAt }, null, null).retry).toBeUndefined();
+    expect(panelSnapshot({ ...state, status: 'stopped', cooldownUntil }, null, null).retry).toBeUndefined();
   });
   it('leaves clean stopped runs without a failure kind', () => {
     expect(panelSnapshot({ ...state, status: 'stopped' }, null, null)).toMatchObject({ status: 'idle', reviewRequired: false });

@@ -78,6 +78,7 @@
 .runButton:hover { box-shadow: 0 0 0 4px #00000005; }
 .green { color: #29c651; }
 .red { color: #ff383c; }
+.retryStatus { position: absolute; bottom: 43px; left: 24px; right: 24px; margin: 0; text-align: center; color: #5c636e; font-size: 12px; line-height: 18px; }
 /* Shared bottom all-caps line for the booking footer and the coffee footer.
    Figma uses one SF Pro Condensed Medium 12px/22px uppercase style at 20% black. */
 .workflowFooter { position: absolute; bottom: 19px; left: 24px; width: calc(100% - 48px); text-align: center; color: #0003; font-size: 12px; font-weight: 500; text-transform: uppercase; margin: 0; line-height: 22px; font-stretch: condensed; }

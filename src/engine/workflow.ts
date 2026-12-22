@@ -129,6 +129,7 @@ export type EngineState = {
   intent: ConfirmationIntent | null;
   group: GroupBinding | null;
   consecutiveFailures: number;
+  consecutiveEmptyPolls: number;
   // Field/final-form recoveries across successful dashboard reads; local pacing only.
   formLoadFailures?: number;
   entryRecoveryFailures?: number;
@@ -187,7 +188,7 @@ export function emptyEngineState(now: string): EngineState {
     status: 'idle',
     intent: null,
     group: null,
-    consecutiveFailures: 0, formLoadFailures: 0, entryRecoveryFailures: 0,
+    consecutiveFailures: 0, consecutiveEmptyPolls: 0, formLoadFailures: 0, entryRecoveryFailures: 0,
     cooldownUntil: null,
     lastCandidate: null,
     stage: null,
@@ -339,7 +340,9 @@ export function validateEngineState(value: unknown): EngineState {
   // Older saves predate group binding; they migrate to unbound.
   const group = state.group === undefined || state.group === null ? null : validateGroupBinding(state.group);
   const consecutiveFailures = state.consecutiveFailures === undefined ? 0 : state.consecutiveFailures;
-  if (!Number.isInteger(consecutiveFailures) || (consecutiveFailures as number) < 0)
+  const consecutiveEmptyPolls = state.consecutiveEmptyPolls === undefined ? 0 : state.consecutiveEmptyPolls;
+  if (!Number.isInteger(consecutiveFailures) || (consecutiveFailures as number) < 0 ||
+      !Number.isInteger(consecutiveEmptyPolls) || (consecutiveEmptyPolls as number) < 0)
     throw new Error('Invalid engine state.');
   const cooldownUntil = state.cooldownUntil === undefined || state.cooldownUntil === null ? null : state.cooldownUntil;
   if (cooldownUntil !== null && !isIsoDateTime(cooldownUntil)) throw new Error('Invalid engine state.');
@@ -441,6 +444,7 @@ export function validateEngineState(value: unknown): EngineState {
     intent: state.intent === null ? null : validateIntent(state.intent),
     group,
     consecutiveFailures: consecutiveFailures as number,
+    consecutiveEmptyPolls: consecutiveEmptyPolls as number,
     formLoadFailures: formLoadFailures as number,
     entryRecoveryFailures: entryRecoveryFailures as number,
     cooldownUntil: cooldownUntil as string | null,
@@ -488,7 +492,7 @@ export function startRun(
     status: 'running',
     intent: null,
     group: null,
-    consecutiveFailures: 0, formLoadFailures: 0, entryRecoveryFailures: 0,
+    consecutiveFailures: 0, consecutiveEmptyPolls: 0, formLoadFailures: 0, entryRecoveryFailures: 0,
     cooldownUntil: null,
     lastCandidate: null,
     stage: null,
