@@ -3,6 +3,7 @@ import { validateSummaryReading } from '../domain/summary';
 import { panelFailureKind, type PanelFailureKind } from './panel-errors';
 import type { EngineState } from './workflow';
 import type { DashboardFeatures } from '../domain/features';
+import { engineAlarmAt } from './poll';
 
 export type PanelSnapshot = {
   mode: 'booking' | 'alerts'; status: 'idle' | 'running' | 'success' | 'failure'; reviewRequired: boolean;
@@ -16,6 +17,7 @@ export type PanelSnapshot = {
   availableModes?: DashboardFeatures;
   modeChoiceRequired?: boolean;
   discovering?: boolean;
+  retry?: { at: string; coolingDown: boolean };
 };
 
 export function panelSnapshot(state: EngineState | null, raw: unknown, success: unknown): PanelSnapshot {
@@ -26,6 +28,12 @@ export function panelSnapshot(state: EngineState | null, raw: unknown, success: 
   if (state?.discovery?.features) snapshot.availableModes = state.discovery.features;
   if (state?.discovery?.choosing) snapshot.modeChoiceRequired = true;
   if (state?.status === 'running' && state.discovery?.requested) snapshot.discovering = true;
+  if (state && snapshot.status === 'running') {
+    const at = engineAlarmAt(state);
+    const coolingDown = at !== null && at === state.cooldownUntil;
+    const retrying = state.authentication ? state.authentication.phase === 'retry' && !state.authentication.pending : state.consecutiveFailures > 0;
+    if (at && (coolingDown || retrying)) snapshot.retry = { at, coolingDown };
+  }
   if (state?.manualAuthentication) snapshot.reviewMessage = 'Sign in manually on the official website, then press Start.';
   else if (state?.intent) snapshot.reviewMessage = snapshot.status === 'running'
     ? 'Checking the previous booking attempt. No new booking will start during this check.'

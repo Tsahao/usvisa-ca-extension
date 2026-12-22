@@ -57,7 +57,7 @@ export function beginAuthentication(state: EngineState, purpose: AuthenticationS
   return { ...state, authentication: { tabId: null, phase: 'prepare', pending: false, purpose, startedAt: now,
       cycleStartedAt: now, cycleDeadline, submittedInCycle: false, ...(purpose === 'renew' ? { renewalTrigger } : {}),
       ...(dashboardFirst && purpose === 'renew' && !state.executor?.actionPending ? { dashboardFirst: true as const } : {}) },
-    sessionRenewals: state.sessionRenewals + (purpose === 'renew' ? 1 : 0),
+    sessionRenewals: state.sessionRenewals + (purpose === 'renew' ? 1 : 0), consecutiveEmptyPolls: 0,
     verification: purpose === 'verify' ? null : state.verification, loginFailed: false, authenticationError: null, authenticationFailureReason: null, failureContext: null, manualAuthentication: false, nextPollAt: now, updatedAt: now };
 }
 

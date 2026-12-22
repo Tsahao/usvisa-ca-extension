@@ -2117,21 +2117,14 @@ function queueEnginePoll(): void {
           await syncEngineAlarm(engineAlarmAt(next));
           return;
         }
-        // Transport failures drop out; the cycle proceeds on the consulates
-        // that answered, and counts one retry only when none answered.
+        // Transport failures cannot contribute availability observations.
         const answered = replies.filter(reply => mapHttpStatus(reply.status) !== 'retryable');
         if (answered.length === 0) {
-          const next = pollRetry(state, 'transport');
-          await saveEngineState(area, next);
-          await syncEngineAlarm(engineAlarmAt(next));
+          await retryRead('transport');
           return;
         }
-        // Each consulate's 200 body is parsed on its own: a malformed body
-        // drops that consulate exactly like a transport failure (absent from
-        // byConsulate, not counted). Only when no consulate yields a valid
-        // payload does the cycle count one 'reply-malformed' retry; a mix of
-        // transport failures and malformed bodies lands here too, since at
-        // least one consulate answered with an unusable body.
+        // Parse each consulate independently so a failed reply cannot hide
+        // dates returned by another consulate.
         const byConsulate: { consulate: Consulate; dates: string[] }[] = [];
         const usable: typeof answered = [];
         for (const reply of answered) {
@@ -2141,10 +2134,9 @@ function queueEnginePoll(): void {
             usable.push(reply);
           } catch { /* Dropped from the answering set. */ }
         }
-        if (usable.length === 0) {
-          const next = pollRetry(state, 'reply-malformed');
-          await saveEngineState(area, next);
-          await syncEngineAlarm(engineAlarmAt(next));
+        const dates = [...new Set(byConsulate.flatMap(entry => entry.dates))].sort();
+        if (dates.length === 0 && usable.length < replies.length) {
+          await retryRead(usable.length < answered.length ? 'reply-malformed' : 'transport');
           return;
         }
         const stamped = new Date().toISOString();
@@ -2155,15 +2147,16 @@ function queueEnginePoll(): void {
           await syncEngineAlarm(engineAlarmAt(next));
           return;
         }
-        const dates = [...new Set(byConsulate.flatMap(entry => entry.dates))].sort();
-        if (dates.length > 0) notePollRecovered(state, 'healthy');
+        const fullyEmpty = dates.length === 0 && usable.every(reply => reply.status === 200);
+        const outcome = fullyEmpty ? 'empty' : dates.length === 0 ? 'not-modified' : 'healthy';
+        if (outcome !== 'empty') notePollRecovered(state, outcome);
         const applied = applyPollResult(state, {
-          outcome: dates.length === 0 ? 'empty' : 'healthy',
+          outcome,
           now: stamped,
           random: Math.random,
         });
-        if (dates.length === 0) noteDiagnostic(applied.cooldownUntil && applied.cooldownUntil !== state.cooldownUntil ? 'poll-cooldown-entered' : 'poll-empty',
-          { mode: 'booking', outcome: 'empty', detail: 'empty-result', failures: applied.consecutiveFailures });
+        if (outcome === 'empty') noteDiagnostic(applied.cooldownUntil && applied.cooldownUntil !== state.cooldownUntil ? 'poll-cooldown-entered' : 'poll-empty',
+          { mode: 'booking', outcome: 'empty', detail: 'empty-result', failures: applied.consecutiveEmptyPolls });
         // Counts-only poll footprint for supervised debugging: how many days
         // the portal returned, never which dates.
         await area.set({ lastPollV1: { status: 200, dayCount: dates.length, at: stamped } });

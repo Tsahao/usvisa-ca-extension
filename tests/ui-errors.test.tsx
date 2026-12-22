@@ -352,13 +352,23 @@ describe('Start-command failure screens', () => {
     expect(screen.queryByText(MAINTENANCE_SAFE)).toBeNull();
   });
 
-  it('keeps automatic maintenance retries running without a banner or failure screen', async () => {
-    stubEngine({ snapshot: { ...idleSnapshot('booking'), status: 'running' } });
+  it('shows retry and cooldown times while keeping the run active', async () => {
+    const nextRetryAt = '2026-10-12T00:01:00.000Z';
+    const cooldownUntil = '2026-10-12T00:30:00.000Z';
+    const running = { ...idleSnapshot('booking'), status: 'running' };
+    const { refreshWorker } = stubEngine({ snapshot: { ...running, retry: { at: nextRetryAt, coolingDown: false } } });
     const { App } = await import('../src/ui/App');
     render(<App />);
     await screen.findByRole('button', { name: 'Stop' });
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe(`Next retry at ${new Date(nextRetryAt).toLocaleTimeString()}`);
+    expect(status.querySelector('time')?.dateTime).toBe(nextRetryAt);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'That didn’t work' })).toBeNull();
+    await refreshWorker({ ...running, retry: { at: cooldownUntil, coolingDown: true } });
+    expect(screen.getByRole('status').textContent).toBe(`Checks paused until ${new Date(cooldownUntil).toLocaleTimeString()}`);
+    await refreshWorker(running);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });
 

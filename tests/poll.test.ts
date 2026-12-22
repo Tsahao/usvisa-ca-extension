@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bindGroup, emptyEngineState, startRun } from '../src/engine/workflow';
+import { bindGroup, emptyEngineState, startRun, validateEngineState } from '../src/engine/workflow';
 import { applyPollResult, engineAlarmAt, planPollStep } from '../src/engine/poll';
 
 const NOW = '2026-10-12T00:00:00.000Z';
@@ -36,14 +36,36 @@ describe('poll planner and budgets', () => {
     let state = running();
     for (let count = 1; count <= 3; count += 1) {
       state = applyPollResult(state, { outcome: 'empty', now: NOW, random: () => 0 });
-      expect(state.consecutiveFailures).toBe(count);
+      expect(state).toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: count });
       expect(state.nextPollAt).toBe('2026-10-12T00:01:00.000Z');
     }
     state = applyPollResult(state, { outcome: 'empty', now: NOW, random: () => 0 });
-    expect(state.consecutiveFailures).toBe(4);
+    expect(state).toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: 4 });
     expect(state.nextPollAt).toBeNull();
     expect(state.cooldownUntil).toBe('2026-10-12T00:30:00.000Z');
     expect(engineAlarmAt(state)).toBe(state.cooldownUntil);
+    const resumed = applyPollResult(state, { outcome: 'empty', now: state.cooldownUntil!, random: () => 0 });
+    expect(resumed).toMatchObject({ consecutiveEmptyPolls: 1, cooldownUntil: null });
+  });
+
+  it('breaks empty and failure streaks when the outcome changes', () => {
+    const empty = { ...running(), consecutiveEmptyPolls: 3 };
+    const retry = applyPollResult(empty, { outcome: 'retryable', now: NOW, random: () => 0 });
+    expect(retry).toMatchObject({ consecutiveFailures: 1, consecutiveEmptyPolls: 0, cooldownUntil: null });
+    expect(applyPollResult({ ...retry, consecutiveFailures: 9 }, { outcome: 'empty', now: NOW, random: () => 0 }))
+      .toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: 1, cooldownUntil: null });
+    expect(applyPollResult(empty, { outcome: 'not-modified', now: NOW, random: () => 0 }))
+      .toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: 0, cooldownUntil: null });
+    expect(applyPollResult({ ...retry, consecutiveFailures: 9 }, { outcome: 'retryable', now: NOW, random: () => 0 }))
+      .toMatchObject({ consecutiveFailures: 10, consecutiveEmptyPolls: 0, cooldownUntil: '2026-10-12T00:30:00.000Z' });
+  });
+
+  it('starts an empty streak from zero for saves with only the legacy failure counter', () => {
+    const legacy = { ...running(), consecutiveFailures: 3, consecutiveEmptyPolls: undefined };
+    const restored = validateEngineState(JSON.parse(JSON.stringify(legacy)));
+    expect(restored).toMatchObject({ consecutiveFailures: 3, consecutiveEmptyPolls: 0 });
+    expect(applyPollResult(restored, { outcome: 'empty', now: NOW, random: () => 0 }))
+      .toMatchObject({ consecutiveFailures: 0, consecutiveEmptyPolls: 1, cooldownUntil: null });
   });
 
   it('keeps the cooldown deadline despite an earlier poll kick and resets the budget after expiry', () => {
